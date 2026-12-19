@@ -7,7 +7,12 @@ const SUNLIFE = {
   whatsapp: "91XXXXXXXXXX",          // country code + number, no + or spaces (e.g. 919876543210)
   phone: "+91 XXXXX XXXXX",
   email: "info@sunlifeskill.in",
-  hours: "Mon – Sat · 9:30 AM – 6:30 PM"
+  hours: "Mon – Sat · 9:30 AM – 6:30 PM",
+  // Optional: paste a Formspree / Web3Forms / Getform endpoint URL here to receive forms (with resume files) by email.
+  // Leave empty to send form details through WhatsApp instead.
+  formEndpoint: "",
+  // Add REAL student feedback only, e.g. { name:"Name", course:"Banking", text:"Feedback…" }
+  testimonials: []
 };
 
 (function () {
@@ -97,42 +102,79 @@ const SUNLIFE = {
   setupTabs(".ftab", ".fpanel", "form");
 
   /* job filters */
-  const fi = $("#f-industry"), fl = $("#f-level");
+  const fi = $("#f-industry"), fl = $("#f-level"), fc = $("#f-location");
   if (fi && fl) {
     const jobs = $$(".job"), empty = $(".empty");
     const run = () => {
       let n = 0;
       jobs.forEach(j => {
-        const ok = (fi.value === "all" || j.dataset.industry === fi.value) && (fl.value === "all" || j.dataset.level === fl.value);
+        const ok = (fi.value === "all" || j.dataset.industry === fi.value) &&
+                   (fl.value === "all" || j.dataset.level === fl.value) &&
+                   (!fc || fc.value === "all" || (j.dataset.location || "").includes(fc.value));
         j.classList.toggle("hide", !ok); if (ok) n++;
       });
       empty.style.display = n ? "none" : "block";
     };
-    fi.addEventListener("change", run); fl.addEventListener("change", run);
+    [fi, fl, fc].forEach(s => s && s.addEventListener("change", run));
   }
 
-  /* forms -> WhatsApp */
+  /* forms: email endpoint (with resume) or WhatsApp fallback, plus confirmation */
+  const MAX = 5 * 1024 * 1024;
   $$("form[data-form]").forEach(form => {
-    const msg = $(".form-msg", form);
-    form.addEventListener("submit", e => {
+    const msg = $(".form-msg", form), btn = $("button[type=submit]", form);
+    form.addEventListener("submit", async e => {
       e.preventDefault();
       if (!form.checkValidity()) { form.reportValidity(); return; }
+      const file = $("input[type=file]", form), hasFile = file && file.files.length;
+      if (hasFile && file.files[0].size > MAX) { msg.className = "form-msg err"; msg.textContent = "Resume is larger than 5 MB. Please upload a smaller file."; return; }
+      const ref = "SL-" + new Date().toISOString().slice(2, 10).replace(/-/g, "") + "-" + Math.random().toString(36).slice(2, 6).toUpperCase();
+      const done = extra => {
+        msg.className = "form-msg ok";
+        msg.innerHTML = "<strong>✔ Application received.</strong> Your reference number is <b>" + ref + "</b>. " + extra;
+        form.reset(); msg.scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+      if (SUNLIFE.formEndpoint) {
+        const fd = new FormData(form); fd.append("_subject", form.dataset.form + " — " + ref); fd.append("Reference", ref);
+        const old = btn.textContent; btn.disabled = true; btn.textContent = "Sending…";
+        try {
+          const r = await fetch(SUNLIFE.formEndpoint, { method: "POST", body: fd, headers: { Accept: "application/json" } });
+          if (!r.ok) throw 0;
+          done("Our team will contact you shortly."); 
+        } catch (_) { msg.className = "form-msg err"; msg.textContent = "Could not send right now. Please try again or message us on WhatsApp."; }
+        btn.disabled = false; btn.textContent = old; return;
+      }
       if (/X/i.test(SUNLIFE.whatsapp)) {
         msg.className = "form-msg err";
-        msg.textContent = "Set the institute WhatsApp number in js/main.js (SUNLIFE.whatsapp) to enable submissions.";
+        msg.textContent = "Set SUNLIFE.formEndpoint or SUNLIFE.whatsapp in js/main.js to enable submissions.";
         return;
       }
-      const lines = [`*${form.dataset.form}* — Sun Life Skills website`];
+      const lines = ["*" + form.dataset.form + "* — Sun Life Skills website", "Ref: " + ref];
       $$("input,select,textarea", form).forEach(f => {
-        if (f.type === "checkbox" || f.type === "submit" || !f.name) return;
-        if (f.value) lines.push(`${f.name}: ${f.value}`);
+        if (f.type === "checkbox" || f.type === "file" || !f.name) return;
+        if (f.value) lines.push(f.name + ": " + f.value);
       });
+      if (hasFile) lines.push("Resume: " + file.files[0].name + " (I will attach it in this chat)");
       window.open("https://wa.me/" + SUNLIFE.whatsapp + "?text=" + encodeURIComponent(lines.join("\n")), "_blank", "noopener");
-      msg.className = "form-msg ok";
-      msg.textContent = "Thank you! WhatsApp has opened with your details — just press send and our team will get back to you.";
-      form.reset();
+      done("WhatsApp has opened with your details — press send" + (hasFile ? " and attach your resume in the chat." : "."));
     });
   });
+
+  /* gallery lightbox */
+  const lb = $("#lightbox");
+  if (lb) {
+    const lbi = $("img", lb), closeLb = () => { lb.hidden = true; document.body.style.overflow = ""; };
+    $$(".g-item").forEach(b => b.addEventListener("click", () => { lbi.src = b.dataset.full; lb.hidden = false; document.body.style.overflow = "hidden"; }));
+    lb.addEventListener("click", closeLb);
+    window.addEventListener("keydown", e => e.key === "Escape" && closeLb());
+  }
+
+  /* testimonials — shown only when real ones are added in SUNLIFE.testimonials */
+  const tsec = $("#testimonials"), tgrid = $("#testimonialGrid");
+  if (tsec && tgrid && SUNLIFE.testimonials.length) {
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    tgrid.innerHTML = SUNLIFE.testimonials.map(t => '<figure class="tile"><p>“' + esc(t.text) + '”</p><figcaption style="margin-top:1rem;font-weight:700;color:var(--green-900)">' + esc(t.name) + '<small style="display:block;color:var(--muted);font-weight:600">' + esc(t.course || "") + '</small></figcaption></figure>').join("");
+    tsec.hidden = false;
+  }
 
   /* hero slider */
   const sl = $("#heroSlider");
